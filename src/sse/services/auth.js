@@ -1,12 +1,77 @@
-import { getProviderConnections, validateApiKey, updateProviderConnection, getSettings } from "@/lib/localDb";
+import { getProviderConnections, validateApiKey, checkApiKeyAccess, updateProviderConnection, getSettings } from "@/lib/localDb";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
 import { formatRetryAfter, checkFallbackError, isModelLockActive, buildModelLockUpdate, getEarliestModelLockUntil } from "open-sse/services/accountFallback.js";
 import { MAX_RATE_LIMIT_COOLDOWN_MS } from "open-sse/config/errorConfig.js";
 import { resolveProviderId, FREE_PROVIDERS } from "@/shared/constants/providers.js";
+import { restoreExpiredAutoDisabledConnections } from "@/lib/quota/autoDisable.js";
 import * as log from "../utils/logger.js";
 
 // Mutex to prevent race conditions during account selection
 let selectionMutex = Promise.resolve();
+
+function clampPercentage(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Math.max(0, Math.min(100, Math.round(n)));
+}
+
+function quotaRemainingPercentage(quota) {
+  if (!quota || !quota.total || quota.total <= 0) return null;
+  if (quota.remainingPercentage !== undefined && quota.remainingPercentage !== null) {
+    return clampPercentage(quota.remainingPercentage);
+  }
+  const used = Number(quota.used || 0);
+  const total = Number(quota.total || 0);
+  if (!Number.isFinite(used) || !Number.isFinite(total) || total <= 0) return null;
+  return clampPercentage(((total - used) / total) * 100);
+}
+
+function isSessionQuotaRow(quota) {
+  const label = String(
+    quota?.name ?? quota?.label ?? quota?.window ?? quota?.type ?? "",
+  ).toLowerCase();
+  if (!label) return false;
+  if (label.includes("weekly") || label.includes("daily")) return false;
+  return (
+    label.includes("session") ||
+    label.includes("5h") ||
+    label.includes("5-hour") ||
+    label.includes("five_hour")
+  );
+}
+
+function getSessionQuotaScore(connection) {
+  const quotas = Array.isArray(connection?.lastQuotaSnapshot?.quotas)
+    ? connection.lastQuotaSnapshot.quotas
+    : [];
+  const sessionRows = quotas.filter(isSessionQuotaRow);
+  if (sessionRows.length === 0) return null;
+
+  const percentages = sessionRows
+    .map(quotaRemainingPercentage)
+    .filter((percentage) => percentage !== null);
+  if (percentages.length === 0) return null;
+
+  return Math.round(
+    percentages.reduce((sum, percentage) => sum + percentage, 0) / percentages.length,
+  );
+}
+
+async function markSelectedConnection(connection, consecutiveUseCount = 1) {
+  await updateProviderConnection(connection.id, {
+    lastUsedAt: new Date().toISOString(),
+    consecutiveUseCount,
+  });
+}
+
+function sortByPriorityThenOldest(a, b) {
+  const priorityDiff = (a.priority || 999) - (b.priority || 999);
+  if (priorityDiff !== 0) return priorityDiff;
+  if (!a.lastUsedAt && !b.lastUsedAt) return 0;
+  if (!a.lastUsedAt) return -1;
+  if (!b.lastUsedAt) return 1;
+  return new Date(a.lastUsedAt) - new Date(b.lastUsedAt);
+}
 
 /**
  * Get provider credentials from localDb
@@ -31,6 +96,7 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
 
     // Resolve alias to provider ID (e.g., "kc" -> "kilocode")
     const providerId = resolveProviderId(provider);
+    await restoreExpiredAutoDisabledConnections(providerId);
 
     // Inject a virtual connection for no-auth free providers (with optional proxy pool from settings)
     if (FREE_PROVIDERS[providerId]?.noAuth) {
@@ -112,6 +178,22 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
     }
     if (connection) {
       // skip strategy
+    } else if (strategy === "highest-session-quota") {
+      const scored = availableConnections
+        .map((candidate) => ({
+          candidate,
+          score: getSessionQuotaScore(candidate),
+        }))
+        .filter((entry) => entry.score !== null)
+        .sort((a, b) => {
+          if (b.score !== a.score) return b.score - a.score;
+          return sortByPriorityThenOldest(a.candidate, b.candidate);
+        });
+
+      connection = scored[0]?.candidate || availableConnections[0];
+      if (connection) {
+        await markSelectedConnection(connection, (connection.consecutiveUseCount || 0) + 1);
+      }
     } else if (strategy === "round-robin") {
       const stickyLimit = providerOverride.stickyRoundRobinLimit || settings.stickyRoundRobinLimit || 3;
 
@@ -129,11 +211,7 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
       if (current && current.lastUsedAt && currentCount < stickyLimit) {
         // Stay with current account
         connection = current;
-        // Update lastUsedAt and increment count (await to ensure persistence)
-        await updateProviderConnection(connection.id, {
-          lastUsedAt: new Date().toISOString(),
-          consecutiveUseCount: (connection.consecutiveUseCount || 0) + 1
-        });
+        await markSelectedConnection(connection, (connection.consecutiveUseCount || 0) + 1);
       } else {
         // Pick the least recently used (excluding current if possible)
         const sortedByOldest = [...availableConnections].sort((a, b) => {
@@ -145,11 +223,7 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
 
         connection = sortedByOldest[0];
 
-        // Update lastUsedAt and reset count to 1 (await to ensure persistence)
-        await updateProviderConnection(connection.id, {
-          lastUsedAt: new Date().toISOString(),
-          consecutiveUseCount: 1
-        });
+        await markSelectedConnection(connection, 1);
       }
     } else {
       // Default: fill-first (already sorted by priority in getProviderConnections)
@@ -214,9 +288,30 @@ export async function markAccountUnavailable(connectionId, status, errorText, pr
 
   const reason = typeof errorText === "string" ? errorText.slice(0, 100) : "Provider error";
   const lockUpdate = buildModelLockUpdate(model, cooldownMs);
+  const lowerReason = reason.toLowerCase();
+  const quotaExhausted =
+    status === 402 ||
+    lowerReason.includes("quota") ||
+    lowerReason.includes("usage limit") ||
+    lowerReason.includes("insufficient credit") ||
+    lowerReason.includes("billing hard limit");
+  const quotaUntil = resetsAtMs && resetsAtMs > Date.now()
+    ? new Date(resetsAtMs).toISOString()
+    : new Date(Date.now() + cooldownMs).toISOString();
+  const settings = await getSettings();
+  const quotaAutoToggleEnabled = settings.quotaAutoToggleEnabled !== false;
 
   await updateProviderConnection(connectionId, {
     ...lockUpdate,
+    ...(quotaExhausted && quotaAutoToggleEnabled
+      ? {
+          isActive: false,
+          quotaAutoDisabled: true,
+          quotaAutoDisabledAt: new Date().toISOString(),
+          quotaAutoDisabledUntil: quotaUntil,
+          quotaAutoDisabledReason: reason,
+        }
+      : {}),
     testStatus: "unavailable",
     lastError: reason,
     errorCode: status,
@@ -304,4 +399,8 @@ export function extractApiKey(request) {
 export async function isValidApiKey(apiKey) {
   if (!apiKey) return false;
   return await validateApiKey(apiKey);
+}
+
+export async function getApiKeyAccess(apiKey) {
+  return await checkApiKeyAccess(apiKey);
 }
