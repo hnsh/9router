@@ -16,6 +16,12 @@ import ConnectionRow from "./ConnectionRow";
 import AddApiKeyModal from "./AddApiKeyModal";
 import EditCompatibleNodeModal from "./EditCompatibleNodeModal";
 import AddCustomModelModal from "./AddCustomModelModal";
+// ADDON: kiro-bulk
+import BulkKiroLoginModal from "../components/BulkKiroLoginModal";
+// ADDON: openrouter-bulk
+import BulkOpenRouterLoginModal from "../components/BulkOpenRouterLoginModal";
+// ADDON: gemini-cli-bulk
+import BulkGeminiCliLoginModal from "../components/BulkGeminiCliLoginModal";
 
 export default function ProviderDetailPage() {
   const params = useParams();
@@ -39,6 +45,9 @@ export default function ProviderDetailPage() {
   const [modelsTestError, setModelsTestError] = useState("");
   const [testingModelId, setTestingModelId] = useState(null);
   const [showAddCustomModel, setShowAddCustomModel] = useState(false);
+  const [showBulkKiroModal, setShowBulkKiroModal] = useState(false); // ADDON: kiro-bulk
+  const [showBulkOpenRouterModal, setShowBulkOpenRouterModal] = useState(false); // ADDON: openrouter-bulk
+  const [showBulkGeminiCliModal, setShowBulkGeminiCliModal] = useState(false); // ADDON: gemini-cli-bulk
   const [selectedConnectionIds, setSelectedConnectionIds] = useState([]);
   const [bulkProxyPoolId, setBulkProxyPoolId] = useState("__none__");
   const [bulkUpdatingProxy, setBulkUpdatingProxy] = useState(false);
@@ -1077,6 +1086,24 @@ export default function ProviderDetailPage() {
                 >
                   {isCompatible ? "Add API Key" : (providerId === "iflow" ? "OAuth" : "Add Connection")}
                 </Button>
+                {/* ADDON: kiro-bulk — bulk auto-add (empty state) */}
+                {providerId === "kiro" && (
+                  <Button size="sm" icon="rocket_launch" variant="secondary" onClick={() => setShowBulkKiroModal(true)}>
+                    Bulk Add
+                  </Button>
+                )}
+                {/* ADDON: openrouter-bulk — bulk auto-add OpenRouter (empty state) */}
+                {providerId === "openrouter" && (
+                  <Button size="sm" icon="rocket_launch" variant="secondary" onClick={() => setShowBulkOpenRouterModal(true)}>
+                    Bulk Add
+                  </Button>
+                )}
+                {/* ADDON: gemini-cli-bulk — bulk auto-add Gemini CLI (empty state) */}
+                {providerId === "gemini-cli" && (
+                  <Button size="sm" icon="rocket_launch" variant="secondary" onClick={() => setShowBulkGeminiCliModal(true)}>
+                    Bulk Add
+                  </Button>
+                )}
               </div>
             </div>
           ) : (
@@ -1111,6 +1138,45 @@ export default function ProviderDetailPage() {
                   >
                     Add
                   </Button>
+                  {/* ADDON: kiro-bulk — bulk auto-add Kiro accounts via Camoufox sidecar */}
+                  {providerId === "kiro" && (
+                    <Button
+                      size="sm"
+                      icon="rocket_launch"
+                      variant="secondary"
+                      onClick={() => setShowBulkKiroModal(true)}
+                      title="Bulk auto-add Kiro accounts via browser automation"
+                      className="w-full sm:w-auto"
+                    >
+                      Bulk Add
+                    </Button>
+                  )}
+                  {/* ADDON: openrouter-bulk — bulk auto-add OpenRouter accounts via Camoufox sidecar */}
+                  {providerId === "openrouter" && (
+                    <Button
+                      size="sm"
+                      icon="rocket_launch"
+                      variant="secondary"
+                      onClick={() => setShowBulkOpenRouterModal(true)}
+                      title="Bulk auto-add OpenRouter accounts via browser automation"
+                      className="w-full sm:w-auto"
+                    >
+                      Bulk Add
+                    </Button>
+                  )}
+                  {/* ADDON: gemini-cli-bulk — bulk auto-add Gemini CLI accounts via Camoufox sidecar */}
+                  {providerId === "gemini-cli" && (
+                    <Button
+                      size="sm"
+                      icon="rocket_launch"
+                      variant="secondary"
+                      onClick={() => setShowBulkGeminiCliModal(true)}
+                      title="Bulk auto-add Gemini CLI accounts via browser automation"
+                      className="w-full sm:w-auto"
+                    >
+                      Bulk Add
+                    </Button>
+                  )}
                 </div>
               )}
             </>
@@ -1209,6 +1275,36 @@ export default function ProviderDetailPage() {
           setShowAddApiKeyModal(false);
         }}
       />
+      {/* ADDON: kiro-bulk */}
+      {providerId === "kiro" && (
+        <BulkKiroLoginModal
+          isOpen={showBulkKiroModal}
+          onClose={() => setShowBulkKiroModal(false)}
+          onSuccess={() => {
+            if (typeof fetchConnections === "function") fetchConnections();
+          }}
+        />
+      )}
+      {/* ADDON: openrouter-bulk */}
+      {providerId === "openrouter" && (
+        <BulkOpenRouterLoginModal
+          isOpen={showBulkOpenRouterModal}
+          onClose={() => setShowBulkOpenRouterModal(false)}
+          onSuccess={() => {
+            if (typeof fetchConnections === "function") fetchConnections();
+          }}
+        />
+      )}
+      {/* ADDON: gemini-cli-bulk */}
+      {providerId === "gemini-cli" && (
+        <BulkGeminiCliLoginModal
+          isOpen={showBulkGeminiCliModal}
+          onClose={() => setShowBulkGeminiCliModal(false)}
+          onSuccess={() => {
+            if (typeof fetchConnections === "function") fetchConnections();
+          }}
+        />
+      )}
       <EditConnectionModal
         isOpen={showEditModal}
         connection={selectedConnection}
