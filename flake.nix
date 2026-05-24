@@ -14,8 +14,7 @@
       {
         devShells.default = pkgs.mkShell {
           buildInputs = with pkgs; [
-            nodejs_22
-            npm
+            nodejs_24
           ];
           shellHook = ''
             echo "9Router development environment"
