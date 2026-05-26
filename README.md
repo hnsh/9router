@@ -100,6 +100,17 @@ Claude Code/Codex/OpenClaw/Cursor/Cline Settings:
 
 This repository package is private (`9router-app`), so source/Docker execution is the expected local development path.
 
+### With Nix (flakes)
+
+```bash
+nix develop
+cp .env.example .env
+npm install
+PORT=20128 NEXT_PUBLIC_BASE_URL=http://localhost:20128 npm run dev
+```
+
+### With npm
+
 ```bash
 cp .env.example .env
 npm install

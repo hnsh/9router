@@ -1,0 +1,28 @@
+{
+  "$schema": "https://raw.githubusercontent.com/jetify-com/devbox/0.16.0/.schema/devbox.schema.json",
+  "nixpkgs": {
+    "branch": "nixpkgs-unstable"
+  },
+  "packages": [
+    "ast-grep",
+    "devbox",
+    "direnv",
+    "git",
+    "gh",
+    "glab",
+    "just",
+    "nodejs_24",
+    "pnpm"
+  ],
+  "shell": {
+    "init_hook": []
+  },
+  "scripts": {
+    "dev":     "pnpm run dev",
+    "build":   "pnpm run build",
+    "start":   "pnpm run start",
+    "install": "pnpm install",
+    "lint":    "pnpm run lint",
+    "test":    "cd tests && vitest run"
+  }
+}
